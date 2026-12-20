@@ -77,6 +77,13 @@ const TRANSFERIR_PARA_DISTRIBUICAO = new Set(
   ['JESSE RODRIGUES MOTA', 'ADAMOR PIRES BISNETO', 'DARCIO SILVA E SOUZA', 'KENNEDY MEDEIROS GAMA'].map((n) => chave(n)),
 )
 
+/**
+ * Pessoas fora da contagem (pedido do usuário, 2026-12-20), pelo início do nome.
+ * Os meses já importados foram corrigidos na migration 20261220010000_headcount_sem_luzia.sql.
+ */
+const EXCLUIR_PESSOAS = ['LUZIA NATALIA DANTAS'].map((n) => chave(n))
+const excluida = (nome: string) => EXCLUIR_PESSOAS.some((n) => chave(nome).startsWith(n))
+
 // palavras que voltam a ter acento
 const ACENTOS: Record<string, string> = {
   LOGISTICA: 'logística',
@@ -180,6 +187,8 @@ export function classificarCentro(centro: string): Classificacao {
   if (tudo.includes('INTELIGENCIA COMERCIAL') || /\[NIC\]/.test(tudo)) return { ignorar: true, motivo: 'Núcleo de Inteligência Comercial' }
   if (/\bUNIDADES?\b/.test(tudo)) return { ignorar: true, motivo: 'Unidades' }
   if (tudo.includes('CONTACT CENTER')) return { ignorar: true, motivo: 'Abastex (Contact Center)' }
+  // DAT fora da visão (pedido do usuário, 2026-12-20); a view vw_headcount_linhas também o exclui
+  if (/\bDAT\b/.test(tudo)) return { ignorar: true, motivo: 'DAT' }
   // Logística: setor (Depósito / Distribuição); se entra ou não depende do mês (ver lerExportacaoSistema)
   if (macro === 'LOGISTICA') return { area: 'Logística', setor: nomeLegivel(subK || 'LOGISTICA') }
   if (macro === 'VENDAS') {
@@ -286,10 +295,16 @@ export function lerExportacaoSistema(abas: AbaPlanilha[], arquivo: string, opcoe
     let transferidas = 0
     let lidas = 0
 
-    const atribuir = (centro: string, pessoas: Pessoa[]) => {
+    const atribuir = (centro: string, todas: Pessoa[]) => {
+      const pessoas = todas.filter((p) => !excluida(p.nome))
+      if (pessoas.length < todas.length) {
+        lidas += todas.length - pessoas.length
+        foraDoPainel.set('pessoas excluídas da contagem', (foraDoPainel.get('pessoas excluídas da contagem') || 0) + todas.length - pessoas.length)
+      }
+      // conferência com o subtotal do relatório conta todas as pessoas, inclusive as excluídas
+      if (todas.length) pessoasPorCentro.set(centro, (pessoasPorCentro.get(centro) || 0) + todas.length)
       if (!pessoas.length) return
       lidas += pessoas.length
-      pessoasPorCentro.set(centro, (pessoasPorCentro.get(centro) || 0) + pessoas.length)
       const cl = classificarCentro(centro)
       if (cl.ignorar || (cl.area === 'Logística' && !logisticaDoSistema)) {
         const motivo = cl.ignorar ? cl.motivo : 'Logística (até Ago/25 vem da planilha do Depósito)'
